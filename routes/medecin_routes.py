@@ -5,7 +5,7 @@ from models import (
     Medecin, Service, Utilisateur, Patient, Disponibilite,
     DossierMedical, Observation,
 )
-from auth import login_required
+from routes.auth import login_required
 
 medecin_bp = Blueprint("medecin", __name__)
 dossier_bp = Blueprint("dossier", __name__)
@@ -45,7 +45,7 @@ def get_medecin(id):
     medecin = db.session.get(Medecin, id)
 
     if medecin is None:
-        return jsonify({"message": "Médecin introuvable"}), 404
+        return jsonify({"message": "Doctor not found"}), 404
 
     return jsonify(medecin.to_dict()), 200
 
@@ -58,15 +58,15 @@ def add_medecin():
 
     for champ in ("nom", "prenom", "login", "mot_de_passe"):
         if not data.get(champ):
-            return jsonify({"message": f"Champ obligatoire : {champ}"}), 400
+            return jsonify({"message": f"Required field: {champ}"}), 400
 
     service_id = g.user.service_id if g.user.role == "sousadmin" else data.get("service_id")
 
     if service_id is None or db.session.get(Service, service_id) is None:
-        return jsonify({"message": "Service introuvable"}), 404
+        return jsonify({"message": "Service not found"}), 404
 
     if Utilisateur.query.filter_by(login=data["login"]).first():
-        return jsonify({"message": "Ce login existe déjà"}), 409
+        return jsonify({"message": "This login already exists"}), 409
 
     medecin = Medecin(
         nom=data["nom"],
@@ -81,7 +81,7 @@ def add_medecin():
     db.session.add(medecin)
     db.session.commit()
 
-    return jsonify({"message": "Médecin ajouté", "id": medecin.id_utilisateur}), 201
+    return jsonify({"message": "Doctor added", "id": medecin.id_utilisateur}), 201
 
 
 # PUT : modifier un médecin
@@ -91,10 +91,10 @@ def update_medecin(id):
     medecin = db.session.get(Medecin, id)
 
     if medecin is None:
-        return jsonify({"message": "Médecin introuvable"}), 404
+        return jsonify({"message": "Doctor not found"}), 404
 
     if not _peut_gerer(g.user, medecin):
-        return jsonify({"message": "Accès refusé"}), 403
+        return jsonify({"message": "Access denied"}), 403
 
     data = request.get_json(silent=True) or {}
 
@@ -106,7 +106,7 @@ def update_medecin(id):
     # Seul l'admin peut changer un médecin de service
     if g.user.role == "admin" and "service_id" in data:
         if db.session.get(Service, data["service_id"]) is None:
-            return jsonify({"message": "Service introuvable"}), 404
+            return jsonify({"message": "Service not found"}), 404
         medecin.service_id = data["service_id"]
 
     if data.get("mot_de_passe"):
@@ -114,7 +114,7 @@ def update_medecin(id):
 
     db.session.commit()
 
-    return jsonify({"message": "Médecin modifié"}), 200
+    return jsonify({"message": "Doctor updated"}), 200
 
 
 # DELETE : supprimer un médecin
@@ -124,21 +124,21 @@ def delete_medecin(id):
     medecin = db.session.get(Medecin, id)
 
     if medecin is None:
-        return jsonify({"message": "Médecin introuvable"}), 404
+        return jsonify({"message": "Doctor not found"}), 404
 
     if not _peut_gerer(g.user, medecin):
-        return jsonify({"message": "Accès refusé"}), 403
+        return jsonify({"message": "Access denied"}), 403
 
     # On conserve l'historique : pas de suppression s'il a des RDV ou des observations
     if medecin.rendez_vous or Observation.query.filter_by(medecin_id=id).first():
         return jsonify({
-            "message": "Suppression impossible : ce médecin a des rendez-vous ou des observations"
+            "message": "Cannot delete: this doctor has appointments or observations"
         }), 409
 
     db.session.delete(medecin)
     db.session.commit()
 
-    return jsonify({"message": "Médecin supprimé"}), 200
+    return jsonify({"message": "Doctor deleted"}), 200
 
 
 # ======================================================================
@@ -165,7 +165,7 @@ def _lire_creneau(data):
 @login_required()
 def get_disponibilites(id):
     if db.session.get(Medecin, id) is None:
-        return jsonify({"message": "Médecin introuvable"}), 404
+        return jsonify({"message": "Doctor not found"}), 404
 
     query = Disponibilite.query.filter_by(medecin_id=id)
 
@@ -185,7 +185,7 @@ def add_disponibilite():
 
     if creneau is None:
         return jsonify({
-            "message": "date (AAAA-MM-JJ), heure_debut et heure_fin (HH:MM) valides requis"
+            "message": "Valid date (YYYY-MM-DD), heure_debut and heure_fin (HH:MM) required"
         }), 400
 
     jour, debut, fin = creneau
@@ -198,7 +198,7 @@ def add_disponibilite():
     db.session.add(dispo)
     db.session.commit()
 
-    return jsonify({"message": "Disponibilité ajoutée", "id": dispo.id_dispo}), 201
+    return jsonify({"message": "Availability added", "id": dispo.id_dispo}), 201
 
 
 # PUT : modifier un créneau (uniquement s'il n'est pas réservé)
@@ -208,10 +208,10 @@ def update_disponibilite(dispo_id):
     dispo = db.session.get(Disponibilite, dispo_id)
 
     if dispo is None or dispo.medecin_id != g.user.id_utilisateur:
-        return jsonify({"message": "Disponibilité introuvable"}), 404
+        return jsonify({"message": "Availability not found"}), 404
 
     if not dispo.est_libre:
-        return jsonify({"message": "Créneau déjà réservé"}), 409
+        return jsonify({"message": "Time slot already booked"}), 409
 
     data = request.get_json(silent=True) or {}
     fusion = {
@@ -224,12 +224,12 @@ def update_disponibilite(dispo_id):
     creneau = _lire_creneau(fusion)
 
     if creneau is None:
-        return jsonify({"message": "Données de créneau invalides"}), 400
+        return jsonify({"message": "Invalid time slot data"}), 400
 
     dispo.date, dispo.heure_debut, dispo.heure_fin = creneau
     db.session.commit()
 
-    return jsonify({"message": "Disponibilité modifiée"}), 200
+    return jsonify({"message": "Availability updated"}), 200
 
 
 # DELETE : supprimer un créneau (uniquement s'il n'est pas réservé)
@@ -239,15 +239,15 @@ def delete_disponibilite(dispo_id):
     dispo = db.session.get(Disponibilite, dispo_id)
 
     if dispo is None or dispo.medecin_id != g.user.id_utilisateur:
-        return jsonify({"message": "Disponibilité introuvable"}), 404
+        return jsonify({"message": "Availability not found"}), 404
 
     if not dispo.est_libre:
-        return jsonify({"message": "Créneau déjà réservé"}), 409
+        return jsonify({"message": "Time slot already booked"}), 409
 
     db.session.delete(dispo)
     db.session.commit()
 
-    return jsonify({"message": "Disponibilité supprimée"}), 200
+    return jsonify({"message": "Availability deleted"}), 200
 
 
 # ======================================================================
@@ -261,7 +261,7 @@ def get_dossier(patient_id):
     patient = db.session.get(Patient, patient_id)
 
     if patient is None or patient.dossier is None:
-        return jsonify({"message": "Dossier introuvable"}), 404
+        return jsonify({"message": "Medical record not found"}), 404
 
     return jsonify(patient.dossier.to_dict()), 200
 
@@ -273,12 +273,12 @@ def add_observation(patient_id):
     patient = db.session.get(Patient, patient_id)
 
     if patient is None:
-        return jsonify({"message": "Patient introuvable"}), 404
+        return jsonify({"message": "Patient not found"}), 404
 
     data = request.get_json(silent=True) or {}
 
     if not data.get("observations"):
-        return jsonify({"message": "Le champ 'observations' est obligatoire"}), 400
+        return jsonify({"message": "The 'observations' field is required"}), 400
 
     if patient.dossier is None:
         patient.dossier = DossierMedical()
@@ -296,7 +296,7 @@ def add_observation(patient_id):
     db.session.add(observation)
     db.session.commit()
 
-    return jsonify({"message": "Observation ajoutée", "id": observation.id_observation}), 201
+    return jsonify({"message": "Observation added", "id": observation.id_observation}), 201
 
 
 # PUT : modifier une observation (uniquement par son auteur)
@@ -306,10 +306,10 @@ def update_observation(id):
     observation = db.session.get(Observation, id)
 
     if observation is None:
-        return jsonify({"message": "Observation introuvable"}), 404
+        return jsonify({"message": "Observation not found"}), 404
 
     if observation.medecin_id != g.user.id_utilisateur:
-        return jsonify({"message": "Seul l'auteur peut modifier cette observation"}), 403
+        return jsonify({"message": "Only the author can edit this observation"}), 403
 
     data = request.get_json(silent=True) or {}
     observation.observations = data.get("observations", observation.observations)
@@ -317,4 +317,4 @@ def update_observation(id):
 
     db.session.commit()
 
-    return jsonify({"message": "Observation modifiée"}), 200
+    return jsonify({"message": "Observation updated"}), 200

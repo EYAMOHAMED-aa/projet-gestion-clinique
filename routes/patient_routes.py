@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify, g
 from config import db
 from models import Patient, Medecin, RendezVous
-from auth import login_required
+from routes.auth import login_required
 
 patient_bp = Blueprint("patient", __name__)
 
@@ -28,12 +28,12 @@ def get_patients():
 @login_required()
 def get_patient(id):
     if g.user.role == "patient" and g.user.id_utilisateur != id:
-        return jsonify({"message": "Accès refusé"}), 403
+        return jsonify({"message": "Access denied"}), 403
 
     patient = db.session.get(Patient, id)
 
     if patient is None:
-        return jsonify({"message": "Patient introuvable"}), 404
+        return jsonify({"message": "Patient not found"}), 404
 
     return jsonify(patient.to_dict()), 200
 
@@ -43,12 +43,12 @@ def get_patient(id):
 @login_required("admin", "patient")
 def update_patient(id):
     if g.user.role == "patient" and g.user.id_utilisateur != id:
-        return jsonify({"message": "Accès refusé"}), 403
+        return jsonify({"message": "Access denied"}), 403
 
     patient = db.session.get(Patient, id)
 
     if patient is None:
-        return jsonify({"message": "Patient introuvable"}), 404
+        return jsonify({"message": "Patient not found"}), 404
 
     data = request.get_json(silent=True) or {}
 
@@ -64,7 +64,7 @@ def update_patient(id):
 
     db.session.commit()
 
-    return jsonify({"message": "Patient modifié"}), 200
+    return jsonify({"message": "Patient updated"}), 200
 
 
 # DELETE : supprimer un patient (admin)
@@ -74,7 +74,7 @@ def delete_patient(id):
     patient = db.session.get(Patient, id)
 
     if patient is None:
-        return jsonify({"message": "Patient introuvable"}), 404
+        return jsonify({"message": "Patient not found"}), 404
 
     # Libérer les créneaux réservés avant de supprimer ses rendez-vous
     for rdv in patient.rendez_vous:
@@ -84,7 +84,7 @@ def delete_patient(id):
     db.session.delete(patient)
     db.session.commit()
 
-    return jsonify({"message": "Patient supprimé"}), 200
+    return jsonify({"message": "Patient deleted"}), 200
 
 
 # GET : consulter l'historique médical (le patient lui-même ou un médecin)
@@ -92,12 +92,12 @@ def delete_patient(id):
 @login_required("patient", "medecin")
 def get_historique(id):
     if g.user.role == "patient" and g.user.id_utilisateur != id:
-        return jsonify({"message": "Accès refusé"}), 403
+        return jsonify({"message": "Access denied"}), 403
 
     patient = db.session.get(Patient, id)
 
     if patient is None:
-        return jsonify({"message": "Patient introuvable"}), 404
+        return jsonify({"message": "Patient not found"}), 404
 
     return jsonify({
         "patient": patient.to_dict(),

@@ -186,7 +186,7 @@ class RendezVous(db.Model):
     date_rdv = db.Column(db.Date, nullable=False)
     heure_rdv = db.Column(db.Time, nullable=False)
     motif = db.Column(db.String(200))
-    statut = db.Column(db.String(50), default="En attente")
+    statut = db.Column(db.String(50), default="Pending")
 
     patient = db.relationship(
         "Patient", back_populates="rendez_vous", foreign_keys=[patient_id]

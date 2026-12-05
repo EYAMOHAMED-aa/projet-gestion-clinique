@@ -4,7 +4,7 @@ from config import db
 from models import (
     Service, SousAdmin, Utilisateur, Patient, Medecin, RendezVous, Rapport,
 )
-from auth import login_required
+from routes.auth import login_required
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -29,16 +29,16 @@ def add_service():
     data = request.get_json(silent=True) or {}
 
     if not data.get("nom"):
-        return jsonify({"message": "Le nom du service est obligatoire"}), 400
+        return jsonify({"message": "The service name is required"}), 400
 
     if Service.query.filter_by(nom=data["nom"]).first():
-        return jsonify({"message": "Ce service existe déjà"}), 409
+        return jsonify({"message": "This service already exists"}), 409
 
     service = Service(nom=data["nom"], admin_id=g.user.id_utilisateur)
     db.session.add(service)
     db.session.commit()
 
-    return jsonify({"message": "Service ajouté", "id": service.id_service}), 201
+    return jsonify({"message": "Service added", "id": service.id_service}), 201
 
 
 @admin_bp.route("/services/<int:id>", methods=["PUT"])
@@ -47,13 +47,13 @@ def update_service(id):
     service = db.session.get(Service, id)
 
     if service is None:
-        return jsonify({"message": "Service introuvable"}), 404
+        return jsonify({"message": "Service not found"}), 404
 
     data = request.get_json(silent=True) or {}
     service.nom = data.get("nom", service.nom)
     db.session.commit()
 
-    return jsonify({"message": "Service modifié"}), 200
+    return jsonify({"message": "Service updated"}), 200
 
 
 @admin_bp.route("/services/<int:id>", methods=["DELETE"])
@@ -62,17 +62,17 @@ def delete_service(id):
     service = db.session.get(Service, id)
 
     if service is None:
-        return jsonify({"message": "Service introuvable"}), 404
+        return jsonify({"message": "Service not found"}), 404
 
     if service.medecins or service.sous_admin:
         return jsonify({
-            "message": "Suppression impossible : le service contient des médecins ou un sous-admin"
+            "message": "Cannot delete: the service still has doctors or a sub-admin"
         }), 409
 
     db.session.delete(service)
     db.session.commit()
 
-    return jsonify({"message": "Service supprimé"}), 200
+    return jsonify({"message": "Service deleted"}), 200
 
 
 # ======================================================================
@@ -92,18 +92,18 @@ def add_sous_admin():
 
     for champ in ("nom", "prenom", "login", "mot_de_passe", "service_id"):
         if not data.get(champ):
-            return jsonify({"message": f"Champ obligatoire : {champ}"}), 400
+            return jsonify({"message": f"Required field: {champ}"}), 400
 
     service = db.session.get(Service, data["service_id"])
 
     if service is None:
-        return jsonify({"message": "Service introuvable"}), 404
+        return jsonify({"message": "Service not found"}), 404
 
     if service.sous_admin is not None:
-        return jsonify({"message": "Ce service a déjà un sous-admin"}), 409
+        return jsonify({"message": "This service already has a sub-admin"}), 409
 
     if Utilisateur.query.filter_by(login=data["login"]).first():
-        return jsonify({"message": "Ce login existe déjà"}), 409
+        return jsonify({"message": "This login already exists"}), 409
 
     sous_admin = SousAdmin(
         nom=data["nom"],
@@ -118,7 +118,7 @@ def add_sous_admin():
     db.session.add(sous_admin)
     db.session.commit()
 
-    return jsonify({"message": "Sous-admin ajouté", "id": sous_admin.id_utilisateur}), 201
+    return jsonify({"message": "Sub-admin added", "id": sous_admin.id_utilisateur}), 201
 
 
 @admin_bp.route("/sous-admins/<int:id>", methods=["PUT"])
@@ -127,16 +127,16 @@ def update_sous_admin(id):
     sous_admin = db.session.get(SousAdmin, id)
 
     if sous_admin is None:
-        return jsonify({"message": "Sous-admin introuvable"}), 404
+        return jsonify({"message": "Sub-admin not found"}), 404
 
     data = request.get_json(silent=True) or {}
 
     if "service_id" in data and data["service_id"] != sous_admin.service_id:
         service = db.session.get(Service, data["service_id"])
         if service is None:
-            return jsonify({"message": "Service introuvable"}), 404
+            return jsonify({"message": "Service not found"}), 404
         if service.sous_admin is not None:
-            return jsonify({"message": "Ce service a déjà un sous-admin"}), 409
+            return jsonify({"message": "This service already has a sub-admin"}), 409
         sous_admin.service_id = service.id_service
 
     sous_admin.nom = data.get("nom", sous_admin.nom)
@@ -148,7 +148,7 @@ def update_sous_admin(id):
 
     db.session.commit()
 
-    return jsonify({"message": "Sous-admin modifié"}), 200
+    return jsonify({"message": "Sub-admin updated"}), 200
 
 
 @admin_bp.route("/sous-admins/<int:id>", methods=["DELETE"])
@@ -157,7 +157,7 @@ def delete_sous_admin(id):
     sous_admin = db.session.get(SousAdmin, id)
 
     if sous_admin is None:
-        return jsonify({"message": "Sous-admin introuvable"}), 404
+        return jsonify({"message": "Sub-admin not found"}), 404
 
     # Les rapports déjà générés restent consultables
     Rapport.query.filter_by(genere_par=id).update({"genere_par": None})
@@ -165,7 +165,7 @@ def delete_sous_admin(id):
     db.session.delete(sous_admin)
     db.session.commit()
 
-    return jsonify({"message": "Sous-admin supprimé"}), 200
+    return jsonify({"message": "Sub-admin deleted"}), 200
 
 
 # ======================================================================
@@ -182,10 +182,10 @@ def _construire_rapport(service=None):
         ids_medecins = [m.id_utilisateur for m in medecins.all()]
         rdvs = rdvs.filter(RendezVous.medecin_id.in_(ids_medecins))
         nb_patients = len({r.patient_id for r in rdvs.all()})
-        portee = f"Service : {service.nom}"
+        portee = f"Service: {service.nom}"
     else:
         nb_patients = Patient.query.count()
-        portee = "Clinique (global)"
+        portee = "Clinic (global)"
 
     liste_rdv = rdvs.all()
     specialites = sorted({r.medecin.specialite for r in liste_rdv if r.medecin.specialite})
@@ -207,12 +207,12 @@ def _construire_rapport(service=None):
 def _exporter(rapport, fmt):
     """Exporter PDF / Excel (extension du cas « Générer le rapport »)."""
     lignes = [
-        ("Portée", rapport.portee),
-        ("Date de génération", rapport.date_generation.strftime("%d/%m/%Y %H:%M")),
-        ("Nombre de patients", rapport.nb_patients),
-        ("Nombre de médecins", rapport.nb_medecins),
-        ("Nombre de rendez-vous", rapport.nb_rdv),
-        ("Spécialités sollicitées", rapport.specialites_sollicitees or "-"),
+        ("Scope", rapport.portee),
+        ("Generation date", rapport.date_generation.strftime("%d/%m/%Y %H:%M")),
+        ("Number of patients", rapport.nb_patients),
+        ("Number of doctors", rapport.nb_medecins),
+        ("Number of appointments", rapport.nb_rdv),
+        ("Specialties requested", rapport.specialites_sollicitees or "-"),
     ]
     buffer = BytesIO()
 
@@ -220,28 +220,28 @@ def _exporter(rapport, fmt):
         try:
             from openpyxl import Workbook
         except ImportError:
-            return jsonify({"message": "Installez openpyxl : pip install openpyxl"}), 501
+            return jsonify({"message": "Please install openpyxl: pip install openpyxl"}), 501
 
         wb = Workbook()
         ws = wb.active
-        ws.title = "Rapport"
+        ws.title = "Report"
         for ligne in lignes:
             ws.append(list(ligne))
         ws.column_dimensions["A"].width = 28
         ws.column_dimensions["B"].width = 50
         wb.save(buffer)
         mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        nom = f"rapport_{rapport.id_rapport}.xlsx"
+        nom = f"report_{rapport.id_rapport}.xlsx"
     else:
         try:
             from reportlab.lib.pagesizes import A4
             from reportlab.pdfgen import canvas
         except ImportError:
-            return jsonify({"message": "Installez reportlab : pip install reportlab"}), 501
+            return jsonify({"message": "Please install reportlab: pip install reportlab"}), 501
 
         pdf = canvas.Canvas(buffer, pagesize=A4)
         pdf.setFont("Helvetica-Bold", 16)
-        pdf.drawString(50, 790, "Rapport - Gestion de la clinique")
+        pdf.drawString(50, 790, "Report - MediClinic")
         pdf.setFont("Helvetica", 12)
         y = 750
         for libelle, valeur in lignes:
@@ -249,7 +249,7 @@ def _exporter(rapport, fmt):
             y -= 24
         pdf.save()
         mimetype = "application/pdf"
-        nom = f"rapport_{rapport.id_rapport}.pdf"
+        nom = f"report_{rapport.id_rapport}.pdf"
 
     buffer.seek(0)
     return send_file(buffer, mimetype=mimetype, as_attachment=True, download_name=nom)
@@ -283,6 +283,6 @@ def rapport_service():
     service = db.session.get(Service, service_id) if service_id else None
 
     if service is None:
-        return jsonify({"message": "Service introuvable (paramètre service_id requis pour l'admin)"}), 404
+        return jsonify({"message": "Service not found (service_id parameter required for the admin)"}), 404
 
     return _repondre(_construire_rapport(service))

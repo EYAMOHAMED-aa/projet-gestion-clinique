@@ -2,11 +2,11 @@ import click
 from flask import Flask
 from config import db, Config
 from models import AdminGeneral, Utilisateur
-from auth import auth_bp
-from patient_routes import patient_bp
-from medecin_routes import medecin_bp, dossier_bp
-from rendezvous_routes import rendezvous_bp
-from admin_routes import admin_bp
+from routes.auth import auth_bp
+from routes.patient_routes import patient_bp
+from routes.medecin_routes import medecin_bp, dossier_bp
+from routes.rendezvous_routes import rendezvous_bp
+from routes.admin_routes import admin_bp
 
 
 def create_app():
@@ -27,7 +27,7 @@ def create_app():
 
     @app.route("/")
     def home():
-        return "Connexion Flask avec SQL Server réussie !"
+        return "MediClinic API is running: Flask connected to SQL Server!"
 
     # Création du premier administrateur général :
     #   flask --app app creer-admin
@@ -36,14 +36,14 @@ def create_app():
     @click.option("--mot-de-passe", prompt=True, hide_input=True, confirmation_prompt=True)
     def creer_admin(login, mot_de_passe):
         if Utilisateur.query.filter_by(login=login).first():
-            click.echo("Ce login existe déjà.")
+            click.echo("This login already exists.")
             return
 
-        admin = AdminGeneral(nom="Admin", prenom="Général", login=login)
+        admin = AdminGeneral(nom="Admin", prenom="General", login=login)
         admin.definir_mot_de_passe(mot_de_passe)
         db.session.add(admin)
         db.session.commit()
-        click.echo("Administrateur général créé.")
+        click.echo("General administrator created.")
 
     return app
 

@@ -2,14 +2,14 @@ from datetime import datetime
 from flask import Blueprint, request, jsonify, g
 from config import db
 from models import RendezVous, Disponibilite, Medecin
-from auth import login_required
+from routes.auth import login_required
 
 rendezvous_bp = Blueprint("rendezvous", __name__)
 
-EN_ATTENTE = "En attente"
-CONFIRME = "Confirmé"
-TERMINE = "Terminé"
-ANNULE = "Annulé"
+EN_ATTENTE = "Pending"
+CONFIRME = "Confirmed"
+TERMINE = "Completed"
+ANNULE = "Cancelled"
 
 
 def _verifier_disponibilite(dispo_id, medecin_id=None):
@@ -21,16 +21,16 @@ def _verifier_disponibilite(dispo_id, medecin_id=None):
     dispo = db.session.get(Disponibilite, dispo_id) if isinstance(dispo_id, int) else None
 
     if dispo is None:
-        return None, (jsonify({"message": "Disponibilité introuvable"}), 404)
+        return None, (jsonify({"message": "Availability not found"}), 404)
 
     if medecin_id is not None and dispo.medecin_id != medecin_id:
-        return None, (jsonify({"message": "Ce créneau n'appartient pas à ce médecin"}), 400)
+        return None, (jsonify({"message": "This time slot does not belong to this doctor"}), 400)
 
     if not dispo.est_libre:
-        return None, (jsonify({"message": "Créneau déjà réservé"}), 409)
+        return None, (jsonify({"message": "Time slot already booked"}), 409)
 
     if datetime.combine(dispo.date, dispo.heure_debut) < datetime.now():
-        return None, (jsonify({"message": "Ce créneau est déjà passé"}), 400)
+        return None, (jsonify({"message": "This time slot is already in the past"}), 400)
 
     return dispo, None
 
@@ -92,7 +92,7 @@ def add_rendezvous():
     db.session.add(rdv)
     db.session.commit()
 
-    return jsonify({"message": "Rendez-vous pris", "id": rdv.id_rdv}), 201
+    return jsonify({"message": "Appointment booked", "id": rdv.id_rdv}), 201
 
 
 # PUT : modifier un rendez-vous (patient) : nouveau créneau et/ou nouveau motif
@@ -102,10 +102,10 @@ def update_rendezvous(id):
     rdv = db.session.get(RendezVous, id)
 
     if rdv is None or rdv.patient_id != g.user.id_utilisateur:
-        return jsonify({"message": "Rendez-vous introuvable"}), 404
+        return jsonify({"message": "Appointment not found"}), 404
 
     if rdv.statut in (ANNULE, TERMINE):
-        return jsonify({"message": f"Impossible de modifier un rendez-vous {rdv.statut.lower()}"}), 409
+        return jsonify({"message": f"Cannot modify a {rdv.statut.lower()} appointment"}), 409
 
     data = request.get_json(silent=True) or {}
 
@@ -128,7 +128,7 @@ def update_rendezvous(id):
 
     db.session.commit()
 
-    return jsonify({"message": "Rendez-vous modifié"}), 200
+    return jsonify({"message": "Appointment updated"}), 200
 
 
 # DELETE : annuler un rendez-vous (patient ou médecin concerné) ; le créneau redevient libre
@@ -138,23 +138,23 @@ def cancel_rendezvous(id):
     rdv = db.session.get(RendezVous, id)
 
     if rdv is None:
-        return jsonify({"message": "Rendez-vous introuvable"}), 404
+        return jsonify({"message": "Appointment not found"}), 404
 
     concerne = (
         (g.user.role == "patient" and rdv.patient_id == g.user.id_utilisateur)
         or (g.user.role == "medecin" and rdv.medecin_id == g.user.id_utilisateur)
     )
     if not concerne:
-        return jsonify({"message": "Accès refusé"}), 403
+        return jsonify({"message": "Access denied"}), 403
 
     if rdv.statut == TERMINE:
-        return jsonify({"message": "Un rendez-vous terminé ne peut pas être annulé"}), 409
+        return jsonify({"message": "A completed appointment cannot be cancelled"}), 409
 
     _liberer(rdv)
     rdv.statut = ANNULE
     db.session.commit()
 
-    return jsonify({"message": "Rendez-vous annulé"}), 200
+    return jsonify({"message": "Appointment cancelled"}), 200
 
 
 # PUT : le médecin confirme ou termine un de ses rendez-vous
@@ -164,15 +164,15 @@ def update_statut(id):
     rdv = db.session.get(RendezVous, id)
 
     if rdv is None or rdv.medecin_id != g.user.id_utilisateur:
-        return jsonify({"message": "Rendez-vous introuvable"}), 404
+        return jsonify({"message": "Appointment not found"}), 404
 
     statut = (request.get_json(silent=True) or {}).get("statut")
 
     if statut not in (CONFIRME, TERMINE):
-        return jsonify({"message": f"Statut autorisé : {CONFIRME} ou {TERMINE}"}), 400
+        return jsonify({"message": f"Allowed status: {CONFIRME} or {TERMINE}"}), 400
 
     if rdv.statut == ANNULE:
-        return jsonify({"message": "Ce rendez-vous est annulé"}), 409
+        return jsonify({"message": "This appointment is cancelled"}), 409
 
     rdv.statut = statut
 
@@ -181,4 +181,4 @@ def update_statut(id):
 
     db.session.commit()
 
-    return jsonify({"message": f"Rendez-vous {statut.lower()}"}), 200
+    return jsonify({"message": f"Appointment {statut.lower()}"}), 200

@@ -20,10 +20,10 @@ def login_required(*roles):
             user = db.session.get(Utilisateur, user_id) if user_id else None
 
             if user is None:
-                return jsonify({"message": "Authentification requise"}), 401
+                return jsonify({"message": "Authentication required"}), 401
 
             if roles and user.role not in roles:
-                return jsonify({"message": "Accès refusé"}), 403
+                return jsonify({"message": "Access denied"}), 403
 
             g.user = user
             return f(*args, **kwargs)
@@ -38,13 +38,13 @@ def register():
 
     for champ in ("nom", "prenom", "login", "mot_de_passe"):
         if not data.get(champ):
-            return jsonify({"message": f"Champ obligatoire : {champ}"}), 400
+            return jsonify({"message": f"Required field: {champ}"}), 400
 
     if len(data["mot_de_passe"]) < 8:
-        return jsonify({"message": "Mot de passe : 8 caractères minimum"}), 400
+        return jsonify({"message": "Password: 8 characters minimum"}), 400
 
     if Utilisateur.query.filter_by(login=data["login"]).first():
-        return jsonify({"message": "Ce login existe déjà"}), 409
+        return jsonify({"message": "This login already exists"}), 409
 
     patient = Patient(
         nom=data["nom"],
@@ -61,7 +61,7 @@ def register():
     db.session.add(patient)
     db.session.commit()
 
-    return jsonify({"message": "Compte créé", "id": patient.id_utilisateur}), 201
+    return jsonify({"message": "Account created", "id": patient.id_utilisateur}), 201
 
 
 @auth_bp.route("/login", methods=["POST"])
@@ -71,18 +71,18 @@ def login():
     user = Utilisateur.query.filter_by(login=data.get("login")).first()
 
     if user is None or not user.verifier_mot_de_passe(data.get("mot_de_passe", "")):
-        return jsonify({"message": "Login ou mot de passe incorrect"}), 401
+        return jsonify({"message": "Incorrect login or password"}), 401
 
     session.clear()
     session["user_id"] = user.id_utilisateur
 
-    return jsonify({"message": "Connecté", "id": user.id_utilisateur, "role": user.role}), 200
+    return jsonify({"message": "Logged in", "id": user.id_utilisateur, "role": user.role}), 200
 
 
 @auth_bp.route("/logout", methods=["POST"])
 def logout():
     session.clear()
-    return jsonify({"message": "Déconnecté"}), 200
+    return jsonify({"message": "Logged out"}), 200
 
 
 @auth_bp.route("/me", methods=["GET"])
