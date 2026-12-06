@@ -85,6 +85,10 @@ class Medecin(Utilisateur):
     rendez_vous = db.relationship(
         "RendezVous", back_populates="medecin", foreign_keys="RendezVous.medecin_id"
     )
+    # Signature image imported once, reused on every consultation report
+    signature_medecin = db.relationship(
+        "SignatureMedecin", uselist=False, cascade="all, delete-orphan"
+    )
 
     __mapper_args__ = {"polymorphic_identity": "medecin"}
 
@@ -187,6 +191,7 @@ class RendezVous(db.Model):
     heure_rdv = db.Column(db.Time, nullable=False)
     motif = db.Column(db.String(200))
     statut = db.Column(db.String(50), default="Pending")
+    urgent = db.Column(db.Boolean, nullable=False, default=False)
 
     patient = db.relationship(
         "Patient", back_populates="rendez_vous", foreign_keys=[patient_id]
@@ -196,6 +201,10 @@ class RendezVous(db.Model):
     )
     disponibilite = db.relationship(
         "Disponibilite", back_populates="rendez_vous", foreign_keys=[disponibilite_id]
+    )
+    rapport_consultation = db.relationship(
+        "RapportConsultation", back_populates="rdv", uselist=False,
+        cascade="all, delete-orphan",
     )
 
     def to_dict(self):
@@ -208,6 +217,7 @@ class RendezVous(db.Model):
             "heure_rdv": self.heure_rdv.isoformat(),
             "motif": self.motif,
             "statut": self.statut,
+            "urgent": bool(self.urgent),
         }
 
 
@@ -225,6 +235,10 @@ class DossierMedical(db.Model):
         "Observation", back_populates="dossier", cascade="all, delete-orphan",
         order_by="Observation.date.desc()",
     )
+    rapports = db.relationship(
+        "RapportConsultation", back_populates="dossier", cascade="all, delete-orphan",
+        order_by="RapportConsultation.date.desc(), RapportConsultation.id_rapport_consultation.desc()",
+    )
 
     def to_dict(self):
         return {
@@ -234,6 +248,7 @@ class DossierMedical(db.Model):
                 self.date_derniere_visite.isoformat() if self.date_derniere_visite else None
             ),
             "observations": [o.to_dict() for o in self.observations],
+            "rapports": [r.to_dict() for r in self.rapports],
         }
 
 
@@ -264,6 +279,69 @@ class Observation(db.Model):
         }
 
 
+class SignatureMedecin(db.Model):
+    """The doctor's signature image (PNG / JPEG data URL), imported once and reused."""
+    __tablename__ = "SignatureMedecin"
+
+    medecin_id = db.Column(
+        db.Integer, db.ForeignKey("Medecin.id_utilisateur"), primary_key=True
+    )
+    image = db.Column(db.Text, nullable=False)
+
+
+class RapportConsultation(db.Model):
+    """Report written and signed by the doctor when an appointment is completed."""
+    __tablename__ = "RapportConsultation"
+
+    id_rapport_consultation = db.Column(db.Integer, primary_key=True)
+    rdv_id = db.Column(
+        db.Integer, db.ForeignKey("RendezVous.id_rdv"), unique=True, nullable=False
+    )
+    dossier_id = db.Column(
+        db.Integer, db.ForeignKey("DossierMedical.id_dossier"), nullable=False
+    )
+    medecin_id = db.Column(
+        db.Integer, db.ForeignKey("Medecin.id_utilisateur"), nullable=False
+    )
+    date = db.Column(db.Date, nullable=False)
+    motif = db.Column(db.String(200))
+    symptomes = db.Column(db.Text)
+    tension = db.Column(db.String(20))
+    frequence_cardiaque = db.Column(db.Integer)
+    temperature = db.Column(db.Float)
+    poids = db.Column(db.Float)
+    diagnostic = db.Column(db.Text)
+    traitement = db.Column(db.Text)
+    recommandations = db.Column(db.Text)
+    signature = db.Column(db.Text)
+    date_creation = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    rdv = db.relationship("RendezVous", back_populates="rapport_consultation")
+    dossier = db.relationship("DossierMedical", back_populates="rapports")
+    medecin = db.relationship("Medecin")
+
+    def to_dict(self):
+        patient = self.dossier.patient
+        return {
+            "id_rapport": self.id_rapport_consultation,
+            "rdv_id": self.rdv_id,
+            "date": self.date.isoformat(),
+            "patient_id": self.dossier.patient_id,
+            "patient": f"{patient.prenom} {patient.nom}",
+            "medecin": f"{self.medecin.prenom} {self.medecin.nom}",
+            "motif": self.motif,
+            "symptomes": self.symptomes,
+            "tension": self.tension,
+            "frequence_cardiaque": self.frequence_cardiaque,
+            "temperature": self.temperature,
+            "poids": self.poids,
+            "diagnostic": self.diagnostic,
+            "traitement": self.traitement,
+            "recommandations": self.recommandations,
+            "signature": self.signature,
+        }
+
+
 class Rapport(db.Model):
     __tablename__ = "Rapport"
 
@@ -287,3 +365,25 @@ class Rapport(db.Model):
             "nb_rdv": self.nb_rdv,
             "specialites_sollicitees": self.specialites_sollicitees,
         }
+
+# ----------------------------------------------------------------------
+# Mise à jour automatique du schéma
+# db.create_all() ne modifie jamais une table existante : on ajoute ici
+# les colonnes apparues après la première version de la base.
+# ----------------------------------------------------------------------
+def mettre_a_jour_schema():
+    from sqlalchemy import inspect, text
+
+    colonnes = {c["name"] for c in inspect(db.engine).get_columns("RendezVous")}
+    if "urgent" in colonnes:
+        return
+
+    if db.engine.dialect.name == "mssql":
+        ddl = ("ALTER TABLE RendezVous ADD urgent BIT NOT NULL "
+               "CONSTRAINT DF_RendezVous_urgent DEFAULT 0")
+    else:
+        ddl = "ALTER TABLE RendezVous ADD COLUMN urgent BOOLEAN NOT NULL DEFAULT 0"
+
+    with db.engine.begin() as connexion:
+        connexion.execute(text(ddl))
+    print("Database updated: column RendezVous.urgent added.")

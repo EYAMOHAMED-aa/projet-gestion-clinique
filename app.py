@@ -1,7 +1,7 @@
 import click
 from flask import Flask
 from config import db, Config
-from models import AdminGeneral, Utilisateur
+from models import AdminGeneral, Utilisateur, mettre_a_jour_schema
 from routes.auth import auth_bp
 from routes.patient_routes import patient_bp
 from routes.medecin_routes import medecin_bp, dossier_bp
@@ -24,6 +24,7 @@ def create_app():
 
     with app.app_context():
         db.create_all()
+        mettre_a_jour_schema()
 
     @app.route("/")
     def home():

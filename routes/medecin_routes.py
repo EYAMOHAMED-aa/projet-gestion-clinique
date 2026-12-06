@@ -1,11 +1,12 @@
-from datetime import date, time
+from datetime import date, datetime, time
 from flask import Blueprint, request, jsonify, g
 from config import db
 from models import (
     Medecin, Service, Utilisateur, Patient, Disponibilite,
-    DossierMedical, Observation,
+    DossierMedical, Observation, RendezVous, SignatureMedecin,
 )
 from routes.auth import login_required
+from scheduling import plages_libres, prochain_creneau, signature_valide
 
 medecin_bp = Blueprint("medecin", __name__)
 dossier_bp = Blueprint("dossier", __name__)
@@ -36,7 +37,20 @@ def get_medecins():
     if request.args.get("specialite"):
         query = query.filter(Medecin.specialite == request.args["specialite"])
 
-    return jsonify([m.to_dict() for m in query.all()]), 200
+    medecins = query.all()
+
+    # ?disponible=true : only doctors who still have free time in an availability window
+    if request.args.get("disponible", "").lower() == "true":
+        medecins = [m for m in medecins if plages_libres(m.id_utilisateur)]
+
+    resultats = [m.to_dict() for m in medecins]
+
+    # ?prochain=true : add the next free start time of each doctor
+    if request.args.get("prochain", "").lower() == "true":
+        for d in resultats:
+            d["prochain_creneau"] = prochain_creneau(d["id"])
+
+    return jsonify(resultats), 200
 
 
 @medecin_bp.route("/<int:id>", methods=["GET"])
@@ -160,7 +174,41 @@ def _lire_creneau(data):
     return jour, debut, fin
 
 
-# GET : disponibilités d'un médecin (?libre=true pour ne voir que les créneaux libres)
+def _chevauche(medecin_id, jour, debut, fin, ignorer_id=None):
+    """Another availability window of this doctor overlapping [debut, fin) that day."""
+    requete = Disponibilite.query.filter(
+        Disponibilite.medecin_id == medecin_id,
+        Disponibilite.date == jour,
+        Disponibilite.heure_debut < fin,
+        Disponibilite.heure_fin > debut,
+    )
+    if ignorer_id is not None:
+        requete = requete.filter(Disponibilite.id_dispo != ignorer_id)
+    return requete.first()
+
+
+def _rdv_dans_fenetre(dispo):
+    """Number of active appointments lying inside an availability window."""
+    return RendezVous.query.filter(
+        RendezVous.medecin_id == dispo.medecin_id,
+        RendezVous.date_rdv == dispo.date,
+        RendezVous.statut != "Cancelled",
+        RendezVous.heure_rdv >= dispo.heure_debut,
+        RendezVous.heure_rdv < dispo.heure_fin,
+    ).count()
+
+
+# GET : plages d'heures de début encore réservables d'un médecin (fenêtres - RDV - passé)
+@medecin_bp.route("/<int:id>/creneaux-libres", methods=["GET"])
+@login_required()
+def get_creneaux_libres(id):
+    if db.session.get(Medecin, id) is None:
+        return jsonify({"message": "Doctor not found"}), 404
+
+    return jsonify(plages_libres(id)), 200
+
+
+# GET : fenêtres de disponibilité d'un médecin (?libre=true : seulement celles encore réservables)
 @medecin_bp.route("/<int:id>/disponibilites", methods=["GET"])
 @login_required()
 def get_disponibilites(id):
@@ -169,10 +217,11 @@ def get_disponibilites(id):
 
     query = Disponibilite.query.filter_by(medecin_id=id)
 
-    if request.args.get("libre", "").lower() == "true":
-        query = query.filter_by(est_libre=True)
-
     dispos = query.order_by(Disponibilite.date, Disponibilite.heure_debut).all()
+
+    if request.args.get("libre", "").lower() == "true":
+        ouvertes = {p["dispo_id"] for p in plages_libres(id)}
+        dispos = [d for d in dispos if d.id_dispo in ouvertes]
 
     return jsonify([d.to_dict() for d in dispos]), 200
 
@@ -190,6 +239,12 @@ def add_disponibilite():
 
     jour, debut, fin = creneau
 
+    if datetime.combine(jour, fin) <= datetime.now():
+        return jsonify({"message": "This availability window is already over"}), 400
+
+    if _chevauche(g.user.id_utilisateur, jour, debut, fin):
+        return jsonify({"message": "This window overlaps one of your existing windows"}), 409
+
     dispo = Disponibilite(
         medecin_id=g.user.id_utilisateur,
         date=jour, heure_debut=debut, heure_fin=fin, est_libre=True,
@@ -201,7 +256,7 @@ def add_disponibilite():
     return jsonify({"message": "Availability added", "id": dispo.id_dispo}), 201
 
 
-# PUT : modifier un créneau (uniquement s'il n'est pas réservé)
+# PUT : modifier une fenêtre (uniquement si aucun rendez-vous n'y est pris)
 @medecin_bp.route("/moi/disponibilites/<int:dispo_id>", methods=["PUT"])
 @login_required("medecin")
 def update_disponibilite(dispo_id):
@@ -210,8 +265,8 @@ def update_disponibilite(dispo_id):
     if dispo is None or dispo.medecin_id != g.user.id_utilisateur:
         return jsonify({"message": "Availability not found"}), 404
 
-    if not dispo.est_libre:
-        return jsonify({"message": "Time slot already booked"}), 409
+    if _rdv_dans_fenetre(dispo):
+        return jsonify({"message": "Appointments are already booked in this window"}), 409
 
     data = request.get_json(silent=True) or {}
     fusion = {
@@ -226,13 +281,16 @@ def update_disponibilite(dispo_id):
     if creneau is None:
         return jsonify({"message": "Invalid time slot data"}), 400
 
+    if _chevauche(g.user.id_utilisateur, creneau[0], creneau[1], creneau[2], dispo.id_dispo):
+        return jsonify({"message": "This window overlaps one of your existing windows"}), 409
+
     dispo.date, dispo.heure_debut, dispo.heure_fin = creneau
     db.session.commit()
 
     return jsonify({"message": "Availability updated"}), 200
 
 
-# DELETE : supprimer un créneau (uniquement s'il n'est pas réservé)
+# DELETE : supprimer une fenêtre (uniquement si aucun rendez-vous n'y est pris)
 @medecin_bp.route("/moi/disponibilites/<int:dispo_id>", methods=["DELETE"])
 @login_required("medecin")
 def delete_disponibilite(dispo_id):
@@ -241,13 +299,43 @@ def delete_disponibilite(dispo_id):
     if dispo is None or dispo.medecin_id != g.user.id_utilisateur:
         return jsonify({"message": "Availability not found"}), 404
 
-    if not dispo.est_libre:
-        return jsonify({"message": "Time slot already booked"}), 409
+    if _rdv_dans_fenetre(dispo):
+        return jsonify({"message": "Appointments are already booked in this window"}), 409
 
     db.session.delete(dispo)
     db.session.commit()
 
     return jsonify({"message": "Availability deleted"}), 200
+
+
+# ======================================================================
+# Signature du médecin (importée une fois, réutilisée dans les rapports)
+# ======================================================================
+
+@medecin_bp.route("/moi/signature", methods=["GET"])
+@login_required("medecin")
+def get_signature():
+    signature = db.session.get(SignatureMedecin, g.user.id_utilisateur)
+
+    return jsonify({"signature": signature.image if signature else None}), 200
+
+
+@medecin_bp.route("/moi/signature", methods=["PUT"])
+@login_required("medecin")
+def set_signature():
+    image = (request.get_json(silent=True) or {}).get("signature")
+
+    if not signature_valide(image):
+        return jsonify({"message": "The signature must be a PNG or JPEG image (500 KB max)"}), 400
+
+    signature = db.session.get(SignatureMedecin, g.user.id_utilisateur)
+    if signature:
+        signature.image = image
+    else:
+        db.session.add(SignatureMedecin(medecin_id=g.user.id_utilisateur, image=image))
+    db.session.commit()
+
+    return jsonify({"message": "Signature saved"}), 200
 
 
 # ======================================================================
@@ -260,8 +348,12 @@ def delete_disponibilite(dispo_id):
 def get_dossier(patient_id):
     patient = db.session.get(Patient, patient_id)
 
-    if patient is None or patient.dossier is None:
+    if patient is None:
         return jsonify({"message": "Medical record not found"}), 404
+
+    if patient.dossier is None:
+        return jsonify({"id_dossier": None, "patient_id": patient_id,
+                        "date_derniere_visite": None, "observations": [], "rapports": []}), 200
 
     return jsonify(patient.dossier.to_dict()), 200
 

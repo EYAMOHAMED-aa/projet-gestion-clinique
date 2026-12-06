@@ -14,7 +14,7 @@ admin_bp = Blueprint("admin", __name__)
 # ======================================================================
 
 @admin_bp.route("/services", methods=["GET"])
-@login_required("admin", "sousadmin")
+@login_required("admin", "sousadmin", "patient")
 def get_services():
     if g.user.role == "sousadmin":
         service = db.session.get(Service, g.user.service_id) if g.user.service_id else None
